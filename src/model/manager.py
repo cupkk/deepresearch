@@ -785,6 +785,9 @@ class ModelManager:
     
     async def _create_client(self, config: ModelConfig) -> None:
         """Create and cache a client for the given model config."""
+        # ModelConfig 把 provider/model_type/API key 等差异收敛到统一字段。
+        # 这里再按 provider 创建具体 client，让上层 agent 不需要关心 OpenAI、
+        # OpenRouter、Anthropic、Google 的 SDK 差异。
         if config.provider == "openrouter":
             # OpenRouter models (only chat/completions supported for now)
             if config.model_type == "chat/completions":
@@ -935,6 +938,9 @@ class ModelManager:
         Returns:
             LLMResponse with formatted message
         """
+        # 本项目的 tool-calling 主线使用 response_format=ThinkOutput 让模型输出
+        # 结构化 JSON，再手动执行工具；如果同时传 native tools 会混淆两套协议。
+        # 因此这里禁止 tools 和 response_format 同时出现。
         # Validate that tools and response_format are not both provided
         if tools and response_format:
             raise ValueError("tools and response_format cannot be used together")
@@ -968,6 +974,8 @@ class ModelManager:
                     **embedding_kwargs,
                 )
             else:
+                # 对 chat/completions 和 responses 类模型，上层统一传 messages。
+                # client 内部负责把 Message 对象转换成各 provider 需要的请求格式。
                 # Chat/response models use messages parameter
                 if messages is None:
                     raise ValueError("messages parameter is required for chat/response models")
@@ -984,6 +992,8 @@ class ModelManager:
             return result
             
         except Exception as e:
+            # 模型调用失败时优先走配置里的 fallback_model。复现阶段如果默认模型不可用，
+            # 可以通过 --cfg-options model_name=... 切到自己账号可访问的模型。
             # Check if we have a fallback model
             model_config = self.models.get(current_model)
             if model_config and model_config.fallback_model:

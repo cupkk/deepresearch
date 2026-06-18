@@ -4,6 +4,7 @@ import os
 import json
 import asyncio
 import inflection
+import importlib
 from datetime import datetime
 from typing import Any, Dict, Callable, Optional, List, Union, Type, Tuple, TYPE_CHECKING
 from pydantic import BaseModel, ConfigDict, Field
@@ -23,6 +24,24 @@ from src.environment.faiss.service import FaissService
 from src.environment.faiss.types import FaissAddRequest
 from src.dynamic import dynamic_manager
 from src.registry import ENVIRONMENT
+
+ENVIRONMENT_MODULES = {
+    "file_system": "src.environment.file_system_environment",
+    "github": "src.environment.github_environment",
+    "interday_trading": "src.environment.interday_trading_environment",
+    "intraday_trading": "src.environment.intraday_trading_environment",
+    "database": "src.environment.database_environment",
+    "faiss": "src.environment.faiss_environment",
+    "operator_browser": "src.environment.operator_browser_environment",
+    "mobile": "src.environment.mobile_environment",
+    "anthropic_mobile": "src.environment.anthropic_mobile_environment",
+    "alpaca": "src.environment.alpaca_environment",
+    "binance": "src.environment.binance_environment",
+    "online_hyperliquid": "src.environment.hyperliquid_environment",
+    "offline_hyperliquid": "src.environment.hyperliquid_environment",
+    "quickbacktest": "src.environment.quickbacktest_environment",
+    "signal_research": "src.environment.signal_research_environment",
+}
 
 class EnvironmentContextManager(BaseModel):
     """Global context manager for all environments with lazy loading support."""
@@ -256,7 +275,14 @@ class EnvironmentContextManager(BaseModel):
                 logger.error(f"| ❌ Failed to register environment class {env_cls.__name__}: {e}")
                 raise
             
-        import src.environment  # noqa: F401
+        # 按配置精确导入 environment 模块。tool-calling 示例只需要
+        # file_system，不应因为交易/移动端等扩展环境缺依赖而启动失败。
+        for name in getattr(config, "env_names", None) or ENVIRONMENT_MODULES:
+            module_name = ENVIRONMENT_MODULES.get(name)
+            if module_name is None:
+                logger.warning(f"| Unknown environment '{name}', skipping module pre-import")
+                continue
+            importlib.import_module(module_name)
         
         # Get all registered environment classes from ENVIRONMENT registry
         environment_classes = list(ENVIRONMENT._module_dict.values())

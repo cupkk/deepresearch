@@ -195,12 +195,17 @@ def format_actions(actions: List[BaseModel]) -> str:
 
 
 class ActionInputArgs(BaseModel):
+    # 这是 LLM 每一步输出里的“动作单元”。注意 args 被设计成 JSON 字符串，
+    # 是为了让 prompt、Pydantic 解析和后续 parse_tool_args 的边界更清晰。
     type: str = Field(default="tool", description='The type of this action: "tool" or "skill".')
     name: str = Field(description="The name of the tool or skill.")
     args: str = Field(description='The arguments as a JSON string. Must be a valid JSON object string. e.g., "{\"result\": \"D\", \"reasoning\": \"Step 1: ...\"}"')
 
 
 class ThinkOutput(BaseModel):
+    # 面试重点：这个项目的 tool calling 主线不是直接依赖 OpenAI/Anthropic 的
+    # native function calling。它让模型生成符合 ThinkOutput 的结构化 JSON，
+    # 再由 ToolCallingAgent 手动读取 actions 并分发到 TCP/SCP。
     thinking: str = Field(
         description="A structured <think>-style reasoning block."
     )
@@ -354,6 +359,8 @@ class Agent(BaseModel):
                                  ctx: SessionContext = None,
                                  **kwargs) -> Dict[str, Any]:
         """Get the agent context."""
+        # agent_context 是“当前任务 + 运行进度 + 历史记忆 + todo”的组合。
+        # 它会被塞进 prompt，帮助 LLM 在下一步判断：刚才做了什么、现在该调哪个工具。
         task = f"<task>{task}</task>"
         
         id = ctx.id if ctx else None
@@ -372,6 +379,8 @@ class Agent(BaseModel):
         # Get memory state if use_memory is enabled
         memory = ""
         if self.use_memory and self.memory_name:
+            # memory_manager 负责把上几步的 TOOL_STEP/TASK_START/TASK_END 事件
+            # 转成模型可读的历史文本。这样 agent 不是无状态地反复猜，而是能复盘前一步。
             state = await memory_manager.get_state(
                 name=self.memory_name,
                 n=self.review_steps,
@@ -427,6 +436,7 @@ class Agent(BaseModel):
             memory += "<memory>[Memory is disabled.]</memory>\n"
 
         if self.use_todo:
+            # todo 工具相当于给长任务准备的外部草稿纸。复杂任务里它能减少“走着走着忘了目标”的问题。
             todo = "<todo>"
             todo_tool = await tcp.get("todo")
             todo_contents = todo_tool.get_todo_content(ctx=ctx)
@@ -527,6 +537,10 @@ class Agent(BaseModel):
         system_modules = dict(max_tools=self.max_tools,workdir=self.workdir)
         agent_message_modules = dict(task=task)
         
+        # 这里是 ToolCallingAgent 的上下文拼装核心：
+        # agent_context 说明内部状态，environment_context 说明外部世界，
+        # tool_context 暴露可调用工具，skill_context 暴露可复用技能。
+        # prompt_manager 会把这些模块填进 src/prompt/template/tool_calling.py 的模板。
         agent_message_modules.update(await self._get_agent_context(task, ctx=ctx))
         agent_message_modules.update(await self._get_environment_context(ctx=ctx))
         agent_message_modules.update(await self._get_tool_context(ctx=ctx))

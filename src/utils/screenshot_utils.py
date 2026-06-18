@@ -6,7 +6,6 @@ from pathlib import Path
 from typing import Union, Optional, Dict, Any, Tuple
 from PIL import Image, ImageDraw
 import io
-import cairosvg
 
 class ScreenshotService:
 	"""Simple screenshot storage service that saves screenshots to disk"""
@@ -203,6 +202,11 @@ class ScreenshotService:
 		Returns:
 			Image.Image: The screenshot with the cursor drawn on it
 		"""	
+		# cairosvg depends on the native Cairo library on Windows. Import it only
+		# when cursor rendering is actually requested so non-visual agents can run
+		# without requiring that system dependency.
+		import cairosvg
+
 		# Create SVG cursor (already at 120 degree angle)
 		svg_code = f'''
 		<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 32" width="{size}" height="{size}">

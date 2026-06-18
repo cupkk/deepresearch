@@ -17,12 +17,17 @@ from .name_utils import get_tag_name, get_newspage_name, get_md5
 from .url_utils import fetch_url
 from .file_utils import get_file_info, file_lock
 from .env_utils import get_env
-from .screenshot_utils import ScreenshotService
 from .download_utils import (get_jsonparsed_data, 
                              generate_intervals)
 from .hub_utils import push_to_hub_folder
 from .args_utils import parse_tool_args
 
+def __getattr__(name):
+    if name == "ScreenshotService":
+        from .screenshot_utils import ScreenshotService
+
+        return ScreenshotService
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 __all__ = [
     "get_project_root",

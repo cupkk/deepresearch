@@ -87,6 +87,8 @@ class ToolCallingAgent(Agent):
         environment_context = "<environment_context>"
         record_observation = {}
         
+        # 只遍历当前 config 声明的环境。比如最小复现只加载 file_system，
+        # 不应该把交易、移动端、浏览器环境全部放进 prompt 或运行时。
         # Only iterate over environments specified in config, not all registered environments
         for env_name in config.env_names:
             env_info = await ecp.get_info(env_name)
@@ -128,6 +130,8 @@ class ToolCallingAgent(Agent):
         
         tool_context = "<tool_context>"
 
+        # tcp.get_contract() 会返回工具清单、参数说明和调用约束。
+        # 模型只能“看见”这份 contract，因此 contract 的质量会直接影响工具选择能力。
         tool_context += dedent(f"""
             <available_tools>
             {await tcp.get_contract()}
@@ -161,6 +165,8 @@ class ToolCallingAgent(Agent):
         }
         
         try:
+            # 关键机制：要求 LLM 返回 ThinkOutput 结构。model_manager 会把模型输出
+            # 解析成 Pydantic 对象；如果解析失败，本步就不会进入工具执行。
             think_output = await model_manager(
                 model=self.model_name,
                 messages=messages,
@@ -190,13 +196,16 @@ class ToolCallingAgent(Agent):
                 action_type = action.type
                 action_name = action.name
                 action_args_str = action.args
+                # 模型在 prompt 里被要求把 args 写成 JSON 字符串；这里再解析成 dict，
+                # 作为 Python tool/skill 的关键字参数输入。
                 action_args = parse_tool_args(action_args_str) if action_args_str else {}
 
                 logger.info(f"| 📝 Action {i+1}/{len(actions)}: [{action_type}] {action_name}")
                 logger.info(f"| 📝 Args: {action_args}")
 
                 if action_type == "skill":
-                    # Route to SCP
+                    # skill 走 SCP：skill 更像“带说明书的可复用工作流”，通常由 SKILL.md
+                    # 描述步骤和资源；它和普通 tool 的边界是面试常见问题。
                     response = await scp(
                         name=action_name,
                         input=action_args,
@@ -219,7 +228,8 @@ class ToolCallingAgent(Agent):
                     record_data["actions"].append(record_extra)
 
                 else:
-                    # Route to TCP (default: type == "tool")
+                    # tool 走 TCP：tool 更像一个可执行能力单元，例如 bash、python、
+                    # todo、done。这里默认非 skill 都按 tool 处理。
                     tool_response = await tcp(
                         name=action_name,
                         input=action_args,
@@ -242,6 +252,8 @@ class ToolCallingAgent(Agent):
                     record_data["actions"].append(record_extra)
 
                     if action_name == "done":
+                        # done 是停止信号，不是普通输出。agent 只有调用 done 才会把任务
+                        # 标记为完成；否则循环会继续，直到 max_steps。
                         done = True
                         result = action_result
                         reasoning = action_extra.data.get('reasoning', None) if action_extra and action_extra.data else None
@@ -347,7 +359,8 @@ class ToolCallingAgent(Agent):
         while step_number < self.max_steps:
             logger.info(f"| 🔄 Step {step_number+1}/{self.max_steps}")
             
-            # Execute one step
+            # 一轮循环 = LLM 产生 ThinkOutput -> 顺序执行 actions -> 记录 trace/memory
+            # -> 重新拼装 messages。重新拼装很关键，因为工具执行后环境和历史都变了。
             response = await self._think_and_tool(messages, task_id, step_number, ctx=ctx, record=record)
             step_number += 1
             

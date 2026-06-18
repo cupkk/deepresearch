@@ -5,6 +5,7 @@ from asyncio_atexit import register as async_atexit_register
 from typing import Any, Dict, List, Type, Optional, Union, Tuple, TYPE_CHECKING
 from datetime import datetime
 import inflection
+import importlib
 import json
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -26,6 +27,22 @@ from src.session import SessionContext
 from src.version import version_manager
 from src.dynamic import dynamic_manager
 from src.registry import AGENT
+
+AGENT_MODULES = {
+    "tool_calling": "src.agent.tool_calling_agent",
+    "planning": "src.agent.planning_agent",
+    "interday_trading": "src.agent.interday_trading_agent",
+    "intraday_trading": "src.agent.intraday_trading_agent",
+    "simple_chat": "src.agent.simple_chat_agent",
+    "debate_manager": "src.agent.debate_manager",
+    "operator_browser": "src.agent.operator_browser_agent",
+    "mobile": "src.agent.mobile_agent",
+    "anthropic_mobile": "src.agent.anthropic_mobile_agent",
+    "online_trading": "src.agent.online_trading_agent",
+    "offline_trading": "src.agent.offline_trading_agent",
+    "trading_strategy": "src.agent.trading_strategy_agent",
+    "esg_agent": "src.agent.esg_agent",
+}
 
 
 class AgentContextManager(BaseModel):
@@ -241,7 +258,14 @@ class AgentContextManager(BaseModel):
                 logger.error(f"| ❌ Failed to register agent class {agent_cls.__name__}: {e}")
                 raise
 
-        import src.agent  # noqa: F401
+        # 按配置精确导入 agent 模块。否则 `import src.agent` 会把交易、
+        # 移动端、浏览器等所有场景依赖一起导入，最小复现会被无关依赖卡住。
+        for name in getattr(config, "agent_names", None) or AGENT_MODULES:
+            module_name = AGENT_MODULES.get(name)
+            if module_name is None:
+                logger.warning(f"| Unknown agent '{name}', skipping module pre-import")
+                continue
+            importlib.import_module(module_name)
 
         agent_classes = list(AGENT._module_dict.values())
         logger.info(f"| 🔍 Discovering {len(agent_classes)} agents from AGENT registry")

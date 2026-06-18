@@ -417,6 +417,8 @@ class TodoTool(Tool):
         Returns:
             tuple[Todo, asyncio.Lock]: The todo instance and its lock
         """
+        # 每个 SessionContext.id 对应一份独立 todo，避免多个 agent 任务共用同一个
+        # todo.md。这里再配合 asyncio.Lock，解决并发工具调用时的文件写入竞争。
         async with self._cache_lock:
             # Get or create lock for this id
             if id not in self._todo_locks:
@@ -502,6 +504,8 @@ class TodoTool(Tool):
             # Get or create todo instance and its lock
             todo, todo_lock = await self._get_or_create_todo(id)
             
+            # 同一个会话的 todo 操作串行执行，保证 add/complete/update 后
+            # steps.json 和 todo.md 始终同步。
             # Use the lock to ensure coroutine-safe access to this specific todo
             async with todo_lock:
                 logger.info(f"| 📝 TodoTool action: {action} (id: {id}, todo_file: {todo.todo_file}, steps: {len(todo.steps)})")

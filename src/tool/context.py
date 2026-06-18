@@ -5,6 +5,7 @@ from asyncio_atexit import register as async_atexit_register
 from typing import Any, Dict, List, Type, Optional, Union, Tuple, TYPE_CHECKING
 from datetime import datetime
 import inflection
+import importlib
 import json
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -24,6 +25,32 @@ from src.session import SessionContext
 from src.version import version_manager
 from src.dynamic import dynamic_manager
 from src.registry import TOOL
+
+TOOL_MODULES = {
+    "bash": "src.tool.default_tools.bash",
+    "python_interpreter": "src.tool.default_tools.python_interpreter",
+    "done": "src.tool.default_tools.done",
+    "todo": "src.tool.workflow_tools.todo",
+    "mdify": "src.tool.default_tools.mdify",
+    "web_fetcher": "src.tool.default_tools.web_fetcher",
+    "web_searcher": "src.tool.default_tools.web_searcher",
+    "file_reader": "src.tool.default_tools.file_reader",
+    "file_editor": "src.tool.default_tools.file_editor",
+    "leetcode": "src.tool.default_tools.leetcode",
+    "browser": "src.tool.workflow_tools.browser",
+    "deep_researcher": "src.tool.workflow_tools.deep_researcher",
+    "deep_analyzer": "src.tool.workflow_tools.deep_analyzer",
+    "reporter": "src.tool.workflow_tools.reporter",
+    "tool_generator": "src.tool.workflow_tools.tool_generator",
+    "skill_generator": "src.tool.workflow_tools.skill_generator",
+    "ai_capability_debate": "src.tool.other_tools.ai_capability_debate",
+    "human_capability_debate": "src.tool.other_tools.human_capability_debate",
+    "future_capability_debate": "src.tool.other_tools.future_capability_debate",
+    "reformulator": "src.tool.other_tools.reformulator",
+    "retriever": "src.tool.esg_tools.retriever",
+    "plotter": "src.tool.esg_tools.plotter",
+    "mcp_import": "src.tool.mcp_tools.importer",
+}
 
 class ToolContextManager(BaseModel):
     """Global context manager for all tools with lazy loading support."""
@@ -84,6 +111,9 @@ class ToolContextManager(BaseModel):
     async def initialize(self, tool_names: Optional[List[str]] = None):
         """Initialize the tool context manager."""
         
+        # dynamic_manager 让“工具代码”也能成为可保存、可版本化、可动态加载的资源。
+        # 这对应 README 里的 RSPL：tool 不是散落的 Python 函数，而是有 schema、
+        # contract、version、source code 的注册资源。
         # Register tool-related symbols for auto-injection in dynamic code
         dynamic_manager.register_symbol("TOOL", TOOL)
         dynamic_manager.register_symbol("Tool", Tool)
@@ -134,9 +164,12 @@ class ToolContextManager(BaseModel):
         
         # Filter tools by names if provided
         if tool_names is not None:
+            # 最小复现时这里会把未配置工具过滤掉。若配置里写了不存在的工具名，
+            # 这里会抛 KeyError，说明 config 和 TOOL_MODULES/注册类没有对齐。
             tool_configs = {name: tool_configs[name] for name in tool_names}
         
-        # Build all tools concurrently with a concurrency limit
+        # Build all tools concurrently with a concurrency limit.
+        # build 阶段才真正实例化工具类，因此注册信息和运行实例是分开的。
         tool_names = list(tool_configs.keys())
         tasks = [
             self.build(tool_configs[name]) for name in tool_names
@@ -227,7 +260,16 @@ class ToolContextManager(BaseModel):
                 logger.error(f"| ❌ Failed to register tool class {tool_cls.__name__}: {e}")
                 raise
             
-        import src.tool  # noqa: F401
+        # 按配置精确导入 tool 模块。搜索、浏览器、ESG 等工具有额外依赖，
+        # 最小 tool-calling 复现只应加载配置中声明的工具。
+        # 面试可解释为“插件式 agent 系统要隔离 optional dependency，否则一个扩展工具
+        # 缺依赖会拖垮整个主线启动”。
+        for name in getattr(config, "tool_names", None) or TOOL_MODULES:
+            module_name = TOOL_MODULES.get(name)
+            if module_name is None:
+                logger.warning(f"| Unknown tool '{name}', skipping module pre-import")
+                continue
+            importlib.import_module(module_name)
         
         # Get all registered tool classes from TOOL registry
         tool_classes = list(TOOL._module_dict.values())
@@ -394,6 +436,8 @@ class ToolContextManager(BaseModel):
             if existing_config.instance is not None:
                 return existing_config
         
+        # ToolConfig 保存的是“工具描述 + 类 + 版本 + 参数 schema”，build 才把它变成
+        # 可调用实例。这样后续才能支持 restore/copy/update 等版本化操作。
         # Create new tool instance
         try:
             # cls should already be loaded (either from registry or from code in _load_from_code)
@@ -1280,6 +1324,8 @@ class ToolContextManager(BaseModel):
         tool_instance = tool_info.instance
         logger.info(f"| ✅ Using tool {name}@{version}")
         
+        # 所有工具调用都统一经过这里，所以 timeout、ctx、版本日志等横切逻辑
+        # 不需要散落在每个工具内部。这是协议层封装带来的工程收益。
         # Use provided timeout, or fall back to default_timeout
         effective_timeout = timeout if timeout is not None else self.default_timeout
         

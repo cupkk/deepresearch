@@ -39,6 +39,9 @@ class DoneTool(Tool):
             reasoning (str): The reasoning of the task completion. Must be provided.
             result (str): The result of the task completion. Must be provided.
         """
+        # done 在 ToolCallingAgent 里被特殊处理：一旦 action_name == "done"，
+        # 主循环会把 done=True 并停止继续推理。因此它是“协议停止信号”，
+        # 不是普通的文本回复工具。
         # Convert to string in case LLM returns non-string types
         if reasoning is None or reasoning == "":
             reasoning = "No reasoning provided"

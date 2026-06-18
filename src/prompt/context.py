@@ -5,6 +5,7 @@ import atexit
 import os
 import json
 import inspect
+import importlib
 from datetime import datetime
 from typing import Any, Dict, Optional, List, Union, Type, Tuple, TYPE_CHECKING
 from pydantic import BaseModel, ConfigDict, Field
@@ -21,6 +22,26 @@ from src.prompt.types import PromptConfig, Prompt
 from src.registry import PROMPT
 from src.message.types import Message
 from src.dynamic import dynamic_manager
+
+PROMPT_MODULES = {
+    "anthropic_mobile": "src.prompt.template.anthropic_mobile",
+    "debate_chat": "src.prompt.template.debate_chat",
+    "esg": "src.prompt.template.esg",
+    "simple_chat": "src.prompt.template.simple_chat",
+    "interday_trading": "src.prompt.template.interday_trading",
+    "intraday_trading": "src.prompt.template.intraday_trading",
+    "operator_browser": "src.prompt.template.operator_browser",
+    "mobile": "src.prompt.template.mobile",
+    "online_trading": "src.prompt.template.online_trading",
+    "offline_trading": "src.prompt.template.offline_trading",
+    "tool_calling": "src.prompt.template.tool_calling",
+    "self_reflection_optimizer": "src.prompt.template.self_reflection_optimizer",
+    "reinforce_plus_plus_optimizer": "src.prompt.template.reinforce_plus_plus_optimizer",
+    "grpo_optimizer": "src.prompt.template.grpo_optimizer",
+    "trading_strategy": "src.prompt.template.trading_strategy",
+    "trading_eval": "src.prompt.template.trading_eval",
+    "planning": "src.prompt.template.planning",
+}
 
 class PromptContextManager(BaseModel):
     """Global context manager for all prompts with version management."""
@@ -215,6 +236,16 @@ class PromptContextManager(BaseModel):
                 logger.error(f"| ❌ Failed to register prompt class {prompt_cls.__name__}: {e}")
                 raise
         
+        prompt_names = getattr(config, "prompt_names", None) or [getattr(config, "tool_calling_agent", {}).get("prompt_name", "tool_calling")]
+        # 按配置导入 prompt 模板模块，避免初始化 tool-calling 示例时加载交易、
+        # 移动端和优化器 prompt。
+        for name in prompt_names:
+            module_name = PROMPT_MODULES.get(name)
+            if module_name is None:
+                logger.warning(f"| Unknown prompt '{name}', skipping module pre-import")
+                continue
+            importlib.import_module(module_name)
+
         # Get all registered prompt classes from PROMPT registry
         prompt_classes = list(PROMPT._module_dict.values())
         

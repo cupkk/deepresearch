@@ -86,6 +86,8 @@ Environments rules will be provided as a list, with each environment rule consis
 """
 
 # Tool context rules = reasoning rules + tool use rules + tool rules
+# 面试重点：这个模板把“可用工具 contract”和“输出 JSON schema”写进 system prompt。
+# 模型不是自由发挥地调用函数，而是先按 OUTPUT 生成 actions，随后 Python 运行时执行。
 TOOL_CONTEXT_RULES = """
 <tool_context_rules>
 <tool_use_rules>
@@ -211,6 +213,8 @@ SYSTEM_PROMPT_TEMPLATE = """
 """
 
 # Agent message (dynamic context) - using Jinja2 syntax
+# system prompt 是相对稳定的“协议说明”，agent message 是每一轮动态变化的上下文。
+# 每执行一次工具后，ToolCallingAgent 会重新生成 agent message，让模型看到最新环境和历史。
 AGENT_MESSAGE_PROMPT_TEMPLATE = """
 {{ agent_context }}
 {{ environment_context }}

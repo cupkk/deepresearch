@@ -46,6 +46,10 @@ def parse_args():
 async def main():
     args = parse_args()
     
+    # 复现入口的初始化顺序很重要：
+    # 1. config 先把 configs/tool_calling_agent.py 里的 agent/tool/env/memory 组合读进来；
+    # 2. 后面的 manager/server 都依赖 config 里的名字和 workdir；
+    # 3. 最后才调用 acp，让已注册好的 tool_calling agent 真正执行任务。
     config.initialize(config_path = args.config, args = args)
     logger.initialize(config = config)
     logger.info(f"| Config: {config.pretty_text}")
@@ -57,7 +61,8 @@ async def main():
     
     # Initialize prompt manager
     logger.info("| 📁 Initializing prompt manager...")
-    await prompt_manager.initialize()
+    # 新手复现主线只需要 tool_calling prompt，显式传入名称可避免加载无关场景模板。
+    await prompt_manager.initialize(prompt_names=["tool_calling"])
     logger.info(f"| ✅ Prompt manager initialized: {await prompt_manager.list()}")
     
     # Initialize memory manager
@@ -102,9 +107,12 @@ async def main():
     logger.info(f"| 📋 Task: {task}")
     logger.info(f"| 📂 Files: {files}")
     
-    # Session context
+    # SessionContext 是一次任务运行的“会话 ID”。工具、环境、memory 会用它把同一轮
+    # agent 轨迹串起来，避免多任务并发时互相污染 todo、文件状态或历史记录。
     ctx = SessionContext()
     
+    # acp 是 Agent Context Protocol 的统一入口。这里不是直接 new ToolCallingAgent，
+    # 而是通过 name="tool_calling" 找到已注册 agent，再把 input 和 ctx 转交过去。
     input = {
         "name": "tool_calling",
         "input": {

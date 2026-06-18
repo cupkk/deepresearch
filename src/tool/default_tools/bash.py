@@ -46,6 +46,8 @@ class BashTool(Tool):
             if not command.strip():
                 return ToolResponse(success=False, message="Error: Empty command provided")
             
+            # bash 工具把 shell 命令包装成异步子进程。它不维护长期状态，
+            # 所以需要在 prompt/description 中强调绝对路径，避免 cwd 误解。
             # Use shell=True to handle complex commands properly
             process = await asyncio.create_subprocess_shell(
                 command,
@@ -59,6 +61,8 @@ class BashTool(Tool):
                     timeout=self.timeout
                 )
             except asyncio.TimeoutError:
+                # 单个 bash 工具有自己的 timeout；外层 ToolContextManager 也有统一 timeout。
+                # 双层 timeout 是为了避免 agent 长任务被某条系统命令永久卡住。
                 process.kill()
                 await process.wait()
                 return ToolResponse(success=False, message=f"Error: Command timed out after {self.timeout} seconds")

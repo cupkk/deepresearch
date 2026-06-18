@@ -60,6 +60,8 @@ class FileSystemEnvironment(Environment):
         self.base_dir = assemble_project_path(base_dir)
         self.max_file_size = max_file_size
         
+        # Environment 和 Tool 的区别：Environment 保存“世界状态”和可用 action，
+        # agent 每轮都会把 get_state() 结果放进 prompt；Tool 更偏一次性能力调用。
         # Initialize file system
         self.file_system_service = FileSystemService(
             base_dir=self.base_dir
@@ -68,6 +70,8 @@ class FileSystemEnvironment(Environment):
     async def initialize(self) -> None:
         """Initialize the file system environment."""
         
+        # additional_rules 会进入 environment contract，提醒模型所有 file_path
+        # 都应基于 base_dir 使用绝对路径，减少 agent 写错目录的概率。
         self.metadata["additional_rules"]["state"] = f"File System Environment at: {self.base_dir}. All `file_path` in the actions should be absolute paths based on this directory.\n"
         
         logger.info(f"| 🗂️ File System Environment initialized at: {self.base_dir}")
@@ -723,6 +727,8 @@ class FileSystemEnvironment(Environment):
     async def get_state(self, **kwargs) -> Dict[str, Any]:
         """Get the state of the file system environment."""
         try:
+            # 每轮 agent 推理前会读取当前环境状态。对于文件系统环境，
+            # 状态就是 base_dir 下的目录树摘要；浏览器/移动端环境则可能包含截图。
             describe_result = await self.describe()
             state_str = dedent(f"""
                 <info>
